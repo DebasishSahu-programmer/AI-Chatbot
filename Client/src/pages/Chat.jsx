@@ -16,7 +16,7 @@ import {
 
 import Message from "../components/Message";
 
-function ChatPage() {
+function Chat() {
   const [prompt, setPrompt] = useState("");
 
   const dispatch = useDispatch();
@@ -185,4 +185,4 @@ function ChatPage() {
   );
 }
 
-export default ChatPage;
+export default Chat;

@@ -1,12 +1,12 @@
 import {
   createBrowserRouter,
   RouterProvider,
-} from "react-router-dom";
+} from "react-router";
 
 import Layout from "./components/Layout";
 
 import Home from "./pages/Home";
-import ChatPage from "./pages/ChatPage";
+import ChatPage from "./pages/Chat";
 import About from "./pages/About";
 
 const router = createBrowserRouter([
