@@ -6,6 +6,7 @@ dotenv.config();
 import { ChatGroq } from "@langchain/groq";
 import { TavilySearch } from "@langchain/tavily";
 import { createAgent, tool } from "langchain";
+import cors from "cors";
 
 
 
