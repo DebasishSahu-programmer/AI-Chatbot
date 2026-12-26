@@ -1,54 +1,87 @@
+🤖 AI Chatbot Using JavaScript | Generative AI, Agentic AI & RAG
+An AI-powered chatbot built using React.js, Node.js, and Generative AI. It allows users to interact with an LLM, search the web, and upload PDF documents to get context-based answers using Retrieval-Augmented Generation (RAG).
 
-# 🤖 AI Chatbot Using JavaScript (Generative AI)
-
-An AI-powered chatbot built using React.js, Node.js, and Generative AI. It allows users to interact with a Large Language Model (LLM) and receive intelligent responses through a simple and user-friendly chat interface.
-
-## 🌐 Live Demo
-
+🌐 Live Demo
 [Try the AI Chatbot](https://chatbot-client-j3nn.onrender.com)
 
-## 🚀 Features
+🚀 Features
+AI-powered conversations using a Large Language Model (LLM).
 
-- AI-powered conversations using a Large Language Model (LLM).
-- Web search integration using Tavily Search.
-- LangChain agent integration.
-- Responsive and user-friendly interface.
-- Global state management using Redux Toolkit.
-- Backend API integration using Express.js.
+Agentic AI workflow using LangGraph.
 
-## 🛠️ Tech Stack
+Web search integration using Tavily Search.
 
-### Frontend
-- React.js
-- JavaScript (ES6+)
-- Tailwind CSS
-- Redux Toolkit
-- React Router DOM
-- Axios
+Multiple PDF uploads and document-based question answering.
 
-### Backend
-- Node.js
-- Express.js
-- REST API
+RAG pipeline using text chunking, embeddings, and vector search.
 
-### Generative AI
-- LangChain
-- Groq LLM
-- Tavily Search
+Conversation memory using MongoDB Checkpointer.
 
-## ⚙️ How It Works
+Duplicate PDF detection using SHA-256 hashing.
 
-1. Users enter a message in the chatbot interface.
-2. React sends the message to the backend using Axios.
-3. Express.js receives the request through an API endpoint.
-4. LangChain agent processes the user's message.
-5. The Groq LLM generates an AI response.
-6. Tavily Search helps the agent retrieve relevant web information when needed.
-7. The response is sent back to the frontend and displayed in the chat interface.
+Responsive and user-friendly interface.
 
-## 📁 Project Structure
+🛠️ Tech Stack
+Frontend
+React.js
 
-```text
+JavaScript (ES6+)
+
+Tailwind CSS
+
+Redux Toolkit
+
+React Router DOM
+
+Axios
+
+Backend
+Node.js
+
+Express.js
+
+REST APIs
+
+Multer
+
+Generative AI & Agentic AI
+LangChain
+
+LangGraph
+
+Groq LLM
+
+Tavily Search
+
+RAG & Database
+PDF-Parse
+
+Recursive Character Text Splitter
+
+Google Gemini Embeddings (gemini-embedding-001)
+
+MongoDB Atlas Vector Search
+
+MongoDB Checkpointer
+
+⚙️ How It Works
+Users interact with the chatbot through the React interface.
+
+Express.js handles requests and communicates with the AI backend.
+
+LangGraph manages the agent workflow and tool calling.
+
+Tavily Search retrieves relevant web information when needed.
+
+Uploaded PDFs are processed, and their text is split into smaller chunks.
+
+Gemini Embeddings converts text chunks into vector embeddings.
+
+MongoDB Atlas Vector Search retrieves relevant document content for RAG-based responses.
+
+MongoDB Checkpointer maintains conversation state and memory.
+
+📁 Project Structure
 AI-Chatbot-Using-JavaScript-Generative-AI/
 │
 ├── Client/
@@ -63,18 +96,16 @@ AI-Chatbot-Using-JavaScript-Generative-AI/
 │   └── package.json
 │
 ├── Server/
+│   ├── middlewares/
+│   │   └── multer.middleware.js
+│   ├── public/
+│   │   └── temp/
 │   ├── index.js
 │   └── package.json
 │
 └── README.md
-```
+🎯 Project Purpose
+The goal of this project is to explore Generative AI, Agentic AI, and RAG by integrating LLMs, AI agents, external tools, PDF processing, embeddings, and vector databases into a full-stack JavaScript application.
 
-## 🎯 Project Purpose
-
-The main purpose of this project is to understand how Generative AI applications work and how to integrate Large Language Models, AI agents, and external tools into a full-stack JavaScript application.
-
-## 👨‍💻 Author
-
-**Debasish Sahu**
-
-
+👨‍💻 Author
+Debasish Sahu
