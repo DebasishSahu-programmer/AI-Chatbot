@@ -2,8 +2,7 @@
 import express from "express";
 import dotenv from "dotenv";
 import cors from "cors";
-import fs from "fs";
-import { unlink, mkdir } from "fs/promises";
+import { unlink, mkdir, readFile } from "fs/promises";
 import crypto from "crypto";
 
 import { ChatGroq } from "@langchain/groq";
@@ -157,7 +156,7 @@ const collection = db.collection(
 );
 
 
-// Separate collection for uploaded file tracking
+// Collection for uploaded file tracking
 
 const uploadCollection = db.collection("uploaded_files");
 
@@ -191,12 +190,16 @@ const createVectorIndex = async () => {
             path: "embedding",
             numDimensions: 3072,
             similarity: "cosine"
+          },
+          {
+            type: "filter",
+            path: "metadata.documentId"
           }
         ]
       }
     });
 
-    console.log("Vector index created");
+    console.log("Vector index creation requested");
 
   } catch (error) {
 
@@ -205,13 +208,242 @@ const createVectorIndex = async () => {
       error.message
     );
 
+    console.log(
+      "If the index already exists, verify that it contains the metadata.documentId filter field."
+    );
+
   }
 
 };
 
 
 // ========================================
-// 9. PDF UPLOAD API
+// 9. PDF PROCESSING FUNCTION
+// ========================================
+
+const processPdfFile = async (file) => {
+
+  let fileHash;
+  let documentId;
+  let fileReserved = false;
+  let pdfParser;
+
+  try {
+
+    // Read uploaded file
+
+    const buffer = await readFile(file.path);
+
+
+    // Validate PDF
+
+    if (
+      file.mimetype !== "application/pdf" &&
+      !file.originalname.toLowerCase().endsWith(".pdf")
+    ) {
+
+      throw new Error("Only PDF files are supported");
+
+    }
+
+
+    // Generate SHA-256 hash
+
+    fileHash = crypto
+      .createHash("sha256")
+      .update(buffer)
+      .digest("hex");
+
+
+    // Check for an existing upload
+
+    const existingFile = await uploadCollection.findOne({
+      fileHash
+    });
+
+
+    if (existingFile) {
+
+      if (existingFile.status !== "completed") {
+
+        throw new Error(
+          "This PDF is already being processed. Please try again later."
+        );
+
+      }
+
+      return {
+        documentId: existingFile.documentId,
+        fileName: existingFile.fileName,
+        totalChunks: existingFile.totalChunks,
+        duplicate: true
+      };
+
+    }
+
+
+    // Generate unique document ID
+
+    documentId = crypto.randomUUID();
+
+
+    // Reserve the file in MongoDB
+
+    await uploadCollection.insertOne({
+
+      fileHash,
+      documentId,
+      fileName: file.originalname,
+      status: "processing",
+      uploadedAt: new Date()
+
+    });
+
+    fileReserved = true;
+
+
+    // =================================
+    // EXTRACT PDF TEXT
+    // =================================
+
+    pdfParser = new PDFParse({
+      data: buffer
+    });
+
+    const pdfResult = await pdfParser.getText();
+
+    const extractedText = pdfResult.text;
+
+    if (!extractedText || !extractedText.trim()) {
+
+      throw new Error("No readable text found in PDF");
+
+    }
+
+
+    // =================================
+    // SPLIT TEXT INTO CHUNKS
+    // =================================
+
+    const splitter = new RecursiveCharacterTextSplitter({
+
+      chunkSize: 1000,
+      chunkOverlap: 100
+
+    });
+
+    const docs = await splitter.createDocuments(
+
+      [extractedText],
+
+      [{
+        fileName: file.originalname,
+        fileHash,
+        documentId
+      }]
+
+    );
+
+
+    // =================================
+    // STORE CHUNKS IN VECTOR DATABASE
+    // =================================
+
+    await vectorStore.addDocuments(docs);
+
+
+    // =================================
+    // UPDATE UPLOAD COLLECTION
+    // =================================
+
+    await uploadCollection.updateOne(
+
+      { fileHash },
+
+      {
+        $set: {
+
+          status: "completed",
+          totalChunks: docs.length,
+          completedAt: new Date()
+
+        }
+      }
+
+    );
+
+
+    return {
+
+      documentId,
+      fileName: file.originalname,
+      totalChunks: docs.length,
+      duplicate: false
+
+    };
+
+
+  } catch (error) {
+
+    // Remove failed reservation
+
+    if (fileReserved && fileHash) {
+
+      await uploadCollection.deleteOne({
+
+        fileHash,
+        documentId,
+        status: "processing"
+
+      }).catch(err => {
+        console.error("Reservation cleanup error:", err);
+      });
+
+    }
+
+    throw error;
+
+
+  } finally {
+
+    // Destroy PDF parser
+
+    if (pdfParser) {
+
+      try {
+        await pdfParser.destroy();
+      } catch (error) {
+        console.error("PDF cleanup error:", error.message);
+      }
+
+    }
+
+    // Delete temporary file
+
+    try {
+
+      await unlink(file.path);
+
+      console.log(
+        `${file.originalname} temporary file deleted`
+      );
+
+    } catch (error) {
+
+      console.error(
+        "Temporary file deletion error:",
+        error.message
+      );
+
+    }
+
+  }
+
+};
+
+
+// ========================================
+// 10. MULTIPLE PDF UPLOAD API
 // ========================================
 
 app.post(
@@ -223,179 +455,34 @@ app.post(
     if (!req.files || req.files.length === 0) {
 
       return res.status(400).json({
+
         success: false,
-        message: "Please upload at least one file"
+        message: "Please upload at least one PDF file"
+
       });
 
     }
 
     const results = [];
 
-    // Process files one by one
-
     for (const file of req.files) {
-
-      let fileHash;
-      let fileReserved = false;
-      let pdfParser;
 
       try {
 
-        const filePath = file.path;
-
-        // Read uploaded file
-        const buffer = fs.readFileSync(filePath);
-
-
-        // =================================
-        // GENERATE FILE HASH
-        // =================================
-
-        fileHash = crypto
-          .createHash("sha256")
-          .update(buffer)
-          .digest("hex");
-
-
-        // =================================
-        // CHECK FILE DUPLICATION
-        // =================================
-
-        try {
-
-          await uploadCollection.insertOne({
-
-            fileHash,
-
-            fileName: file.originalname,
-
-            status: "processing",
-
-            uploadedAt: new Date()
-
-          });
-
-          fileReserved = true;
-
-        } catch (error) {
-
-          if (error.code === 11000) {
-
-            results.push({
-
-              fileName: file.originalname,
-
-              success: false,
-
-              message: "File already uploaded"
-
-            });
-
-            continue;
-
-          }
-
-          throw error;
-
-        }
-
-
-        // =================================
-        // EXTRACT PDF TEXT
-        // =================================
-
-        if (
-          file.mimetype !== "application/pdf" &&
-          !file.originalname.toLowerCase().endsWith(".pdf")
-        ) {
-
-          throw new Error(
-            "File uploaded, but only PDF processing is currently supported"
-          );
-
-        }
-
-        pdfParser = new PDFParse({
-          data: buffer
-        });
-
-        const pdfResult = await pdfParser.getText();
-
-        const extractedText = pdfResult.text;
-
-        if (!extractedText || !extractedText.trim()) {
-
-          throw new Error("No readable text found in PDF");
-
-        }
-
-
-        // =================================
-        // SPLIT TEXT INTO CHUNKS
-        // =================================
-
-        const splitter = new RecursiveCharacterTextSplitter({
-
-          chunkSize: 1000,
-
-          chunkOverlap: 100
-
-        });
-
-        const docs = await splitter.createDocuments(
-
-          [extractedText],
-
-          [{
-            fileName: file.originalname,
-            fileHash: fileHash
-          }]
-
-        );
-
-
-        // =================================
-        // STORE CHUNKS IN VECTOR DATABASE
-        // =================================
-
-        await vectorStore.addDocuments(docs);
-
-
-        // =================================
-        // UPDATE UPLOAD COLLECTION
-        // =================================
-
-        await uploadCollection.updateOne(
-
-          { fileHash },
-
-          {
-            $set: {
-
-              status: "completed",
-
-              totalChunks: docs.length,
-
-              completedAt: new Date()
-
-            }
-          }
-
-        );
-
+        const result = await processPdfFile(file);
 
         results.push({
 
-          fileName: file.originalname,
-
+          fileName: result.fileName,
+          documentId: result.documentId,
+          totalChunks: result.totalChunks,
           success: true,
-
-          totalChunks: docs.length,
-
-          message: "File stored successfully in vector database"
+          duplicate: result.duplicate,
+          message: result.duplicate
+            ? "File already uploaded. Existing document returned."
+            : "File stored successfully in vector database"
 
         });
-
 
       } catch (error) {
 
@@ -404,79 +491,22 @@ app.post(
           error.message
         );
 
-
-        // Delete failed reservation to allow retry
-
-        if (fileReserved && fileHash) {
-
-          await uploadCollection.deleteOne({
-
-            fileHash,
-
-            status: "processing"
-
-          }).catch(err => {
-            console.error("Reservation cleanup error:", err);
-          });
-
-        }
-
-
         results.push({
 
           fileName: file.originalname,
-
           success: false,
-
           message: error.message
 
         });
-
-
-      } finally {
-
-        // Destroy PDF parser resources
-
-        if (pdfParser) {
-
-          try {
-            await pdfParser.destroy();
-          } catch (error) {
-            console.error("PDF cleanup error:", error.message);
-          }
-
-        }
-
-        // Delete temporary file
-
-        try {
-
-          await unlink(file.path);
-
-          console.log(
-            `${file.originalname} temporary file deleted`
-          );
-
-        } catch (error) {
-
-          console.error(
-            "Temporary file deletion error:",
-            error.message
-          );
-
-        }
 
       }
 
     }
 
-
     return res.status(200).json({
 
       success: true,
-
       message: "File processing completed",
-
       results
 
     });
@@ -487,96 +517,256 @@ app.post(
 
 
 // ========================================
-// 10. RAG CHAT API
+// 11. PDF-SPECIFIC RAG RETRIEVAL
 // ========================================
 
-app.post("/chat", async (req, res) => {
+const retrievePdfContext = async (prompt, documentId) => {
 
-  try {
+  // No PDF selected: don't search all uploaded PDFs
 
-    const { prompt } = req.body;
-
-    if (!prompt) {
-
-      return res.status(400).json({
-        message: "Prompt is required"
-      });
-
-    }
+  if (!documentId) {
+    return [];
+  }
 
 
-    // Search relevant chunks
+  // Check whether the document exists and is ready
 
-    const docs = await vectorStore.similaritySearch(
-      prompt,
-      3
+  const uploadedFile = await uploadCollection.findOne({
+
+    documentId,
+    status: "completed"
+
+  });
+
+
+  if (!uploadedFile) {
+
+    throw new Error(
+      "PDF not found or PDF processing is not completed"
     );
-
-
-    const context = docs
-      .map(doc => doc.pageContent)
-      .join("\n");
-
-
-    // Invoke LangGraph
-
-    const result = await graph.invoke({
-
-      messages: [
-
-        {
-          role: "system",
-
-          content: `You are a RAG agent.
-
-Use the following context to answer the user's question:
-
-${context}
-
-If the answer is not available in the context,
-clearly say that you don't know based on the provided documents.`
-        },
-
-        {
-          role: "user",
-          content: prompt
-        }
-
-      ]
-
-    }, {
-
-      configurable: {
-        thread_id: "user-123"
-      }
-
-    });
-
-
-    res.status(200).json({
-
-      answer: result.messages[
-        result.messages.length - 1
-      ].content
-
-    });
-
-
-  } catch (error) {
-
-    console.error("Chat Error:", error);
-
-    res.status(500).json({
-      message: error.message
-    });
 
   }
 
-});
+
+  // Search only chunks belonging to this document
+
+  const docs = await vectorStore.similaritySearch(
+
+    prompt,
+
+    3,
+
+    {
+      preFilter: {
+        "metadata.documentId": documentId
+      }
+    }
+
+  );
+
+
+  return docs;
+
+};
 
 
 // ========================================
-// 11. START SERVER
+// 12. RAG CHAT API
+// ========================================
+
+// Supports:
+// 1. FormData: file + prompt (first PDF question)
+// 2. JSON: prompt + documentId + conversationId (follow-up)
+
+app.post(
+  "/chat",
+  upload.single("file"),
+
+  async (req, res) => {
+
+    let documentId = req.body.documentId;
+
+    try {
+
+      const { prompt } = req.body;
+
+      if (!prompt || !prompt.trim()) {
+
+        return res.status(400).json({
+
+          success: false,
+          message: "Prompt is required"
+
+        });
+
+      }
+
+
+      // =================================
+      // PROCESS NEW PDF IF PROVIDED
+      // =================================
+
+      if (req.file) {
+
+        const uploadResult = await processPdfFile(req.file);
+
+        documentId = uploadResult.documentId;
+
+      }
+
+
+      // =================================
+      // RETRIEVE PDF-SPECIFIC CONTEXT
+      // =================================
+
+      const docs = await retrievePdfContext(
+
+        prompt,
+        documentId
+
+      );
+
+
+      const context = docs
+
+        .map((doc, index) => {
+
+          return `Document chunk ${index + 1}:\n${doc.pageContent}`;
+
+        })
+
+        .join("\n\n");
+
+
+      // =================================
+      // SYSTEM PROMPT
+      // =================================
+
+      const systemPrompt = documentId
+
+        ? `You are a helpful AI assistant that answers questions about an uploaded PDF.
+
+Use the following retrieved PDF context to answer the user's question:
+
+${context}
+
+Instructions:
+- Answer using the provided PDF context.
+- Do not use information from other uploaded PDFs.
+- Do not invent information that is not present in the context.
+- If the answer is not available in the retrieved context, clearly say that you could not find the answer in the uploaded PDF.
+- Do not call web search tools for questions about this uploaded PDF.`
+
+        : `You are a helpful AI assistant.
+
+Answer the user's question accurately and clearly.
+You may use your available web search tool when useful.`;
+
+
+      // =================================
+      // CONVERSATION MEMORY
+      // =================================
+
+      // Use the same conversationId for all messages
+      // in one conversation.
+
+      const conversationId =
+        req.body.conversationId ||
+        documentId ||
+        crypto.randomUUID();
+
+
+      // =================================
+      // INVOKE LANGGRAPH
+      // =================================
+
+      const result = await graph.invoke(
+
+        {
+
+          messages: [
+
+            {
+              role: "system",
+              content: systemPrompt
+            },
+
+            {
+              role: "user",
+              content: prompt
+            }
+
+          ]
+
+        },
+
+        {
+
+          configurable: {
+
+            thread_id: conversationId
+
+          }
+
+        }
+
+      );
+
+
+      const lastMessage =
+        result.messages[result.messages.length - 1];
+
+
+      return res.status(200).json({
+
+        success: true,
+
+        answer: lastMessage.content,
+
+        documentId: documentId || null,
+
+        conversationId
+
+      });
+
+
+    } catch (error) {
+
+      console.error("Chat Error:", error);
+
+      // If a file was attached but processing failed
+      // processPdfFile handles its own temporary cleanup.
+
+      return res.status(500).json({
+
+        success: false,
+        message: error.message
+
+      });
+
+    } finally {
+
+      // If the request contained a file but processing
+      // failed before processPdfFile was called, clean it.
+
+      if (req.file) {
+
+        // processPdfFile already deletes its file.
+        // unlink is safe to attempt again.
+
+        await unlink(req.file.path).catch(() => {});
+
+      }
+
+    }
+
+  }
+
+);
+
+
+// ========================================
+// 13. START SERVER
 // ========================================
 
 const startServer = async () => {
@@ -593,10 +783,14 @@ const startServer = async () => {
     console.log("Atlas MongoDB connected");
 
 
-    // Unique hash prevents duplicate uploads
+    // Unique hash prevents duplicate PDF uploads
+
     await uploadCollection.createIndex(
+
       { fileHash: 1 },
+
       { unique: true }
+
     );
 
 
