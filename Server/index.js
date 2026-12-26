@@ -24,7 +24,7 @@ import { MongoDBAtlasVectorSearch } from "@langchain/mongodb";
 import { PDFParse } from "pdf-parse";
 import { RecursiveCharacterTextSplitter } from "@langchain/textsplitters";
 
-import { upload } from "./middlewares/multer.middleware.js";
+import { upload } from "./middleware/multer.middleware.js";
 
 dotenv.config();
 
