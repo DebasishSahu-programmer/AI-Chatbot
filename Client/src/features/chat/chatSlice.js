@@ -2,41 +2,44 @@
 import { createSlice, createAsyncThunk } from "@reduxjs/toolkit";
 import axiosInstance from "../../services/axiosInstance";
 
-// Send chat message
+// Normal chat and follow-up questions
 export const sendMessage = createAsyncThunk(
   "chat/sendMessage",
-  async (prompt, { rejectWithValue }) => {
+  async ({ prompt, documentId }, { rejectWithValue }) => {
     try {
       const response = await axiosInstance.post("/chat", {
         prompt,
+        documentId,
       });
 
-      return response.data.answer ?? response.data;
+      const data = response.data;
+
+      return typeof data === "string"
+        ? { answer: data }
+        : data;
     } catch (error) {
       return rejectWithValue(
-        error.response?.data?.message || "Something went wrong"
+        error.response?.data?.message || "Failed to get AI response."
       );
     }
   }
 );
 
-// Upload multiple documents
-export const uploadFiles = createAsyncThunk(
-  "chat/uploadFiles",
-  async (files, { rejectWithValue }) => {
+// Send a PDF and question together
+export const sendMessageWithPDF = createAsyncThunk(
+  "chat/sendMessageWithPDF",
+  async (formData, { rejectWithValue }) => {
     try {
-      const formData = new FormData();
+      const response = await axiosInstance.post("/chat", formData);
 
-      Array.from(files).forEach((file) => {
-        formData.append("files", file);
-      });
+      const data = response.data;
 
-      const response = await axiosInstance.post("/upload", formData);
-
-      return response.data;
+      return typeof data === "string"
+        ? { answer: data }
+        : data;
     } catch (error) {
       return rejectWithValue(
-        error.response?.data?.message || "File upload failed"
+        error.response?.data?.message || "PDF processing failed."
       );
     }
   }
@@ -46,10 +49,7 @@ const initialState = {
   messages: [],
   loading: false,
   error: null,
-
-  uploadLoading: false,
-  uploadResult: null,
-  uploadError: null,
+  documentId: null,
 };
 
 const chatSlice = createSlice({
@@ -59,74 +59,90 @@ const chatSlice = createSlice({
   reducers: {
     clearChat: (state) => {
       state.messages = [];
+      state.loading = false;
       state.error = null;
-    },
-
-    clearUploadResult: (state) => {
-      state.uploadResult = null;
-      state.uploadError = null;
+      state.documentId = null;
     },
   },
 
   extraReducers: (builder) => {
     builder
 
-      // Chat pending
+      // Normal chat pending
       .addCase(sendMessage.pending, (state, action) => {
         state.loading = true;
         state.error = null;
 
         state.messages.push({
           role: "user",
-          content: action.meta.arg,
+          content: action.meta.arg.prompt,
         });
       })
 
-      // Chat success
+      // Normal chat success
       .addCase(sendMessage.fulfilled, (state, action) => {
         state.loading = false;
 
+        if (action.payload.documentId) {
+          state.documentId = action.payload.documentId;
+        }
+
         state.messages.push({
           role: "assistant",
-          content: action.payload,
+          content: action.payload.answer || "No response received.",
         });
       })
 
-      // Chat failed
+      // Normal chat error
       .addCase(sendMessage.rejected, (state, action) => {
         state.loading = false;
         state.error = action.payload;
 
         state.messages.push({
           role: "assistant",
-          content: action.payload || "Failed to get response.",
+          content: action.payload || "Something went wrong.",
         });
       })
 
-      // File upload pending
-      .addCase(uploadFiles.pending, (state) => {
-        state.uploadLoading = true;
-        state.uploadError = null;
-        state.uploadResult = null;
+      // PDF chat pending
+      .addCase(sendMessageWithPDF.pending, (state, action) => {
+        state.loading = true;
+        state.error = null;
+
+        state.messages.push({
+          role: "user",
+          content: action.meta.arg.get("prompt"),
+          fileName: action.meta.arg.get("file")?.name,
+        });
       })
 
-      // File upload success
-      .addCase(uploadFiles.fulfilled, (state, action) => {
-        state.uploadLoading = false;
-        state.uploadResult = action.payload;
+      // PDF chat success
+      .addCase(sendMessageWithPDF.fulfilled, (state, action) => {
+        state.loading = false;
+
+        if (action.payload.documentId) {
+          state.documentId = action.payload.documentId;
+        }
+
+        state.messages.push({
+          role: "assistant",
+          content: action.payload.answer || "No response received.",
+        });
       })
 
-      // File upload failed
-      .addCase(uploadFiles.rejected, (state, action) => {
-        state.uploadLoading = false;
-        state.uploadError = action.payload;
+      // PDF chat error
+      .addCase(sendMessageWithPDF.rejected, (state, action) => {
+        state.loading = false;
+        state.error = action.payload;
+
+        state.messages.push({
+          role: "assistant",
+          content: action.payload || "PDF processing failed.",
+        });
       });
   },
 });
 
-export const {
-  clearChat,
-  clearUploadResult,
-} = chatSlice.actions;
+export const { clearChat } = chatSlice.actions;
 
 export default chatSlice.reducer;
